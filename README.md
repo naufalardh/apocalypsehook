@@ -16,10 +16,12 @@ Runs standalone or side-by-side with [TsunamiHook](https://github.com/naufalardh
 - **Local Chaos Radius (`40–160 m`)**: Keeps all disasters, wrecks, fires, and riots strictly around your current neighborhood with automatic cleanup when you leave to avoid lag.
 - **Clean Submenu Overlay**: Dedicated ViceHook UI fiber (zero blinking) organized into **Quick Actions**, **Disasters & Fire**, **Riot & Traffic**, **Sky & Atmosphere**, and **Player & Survival** (optional God Mode + Companion Protection for Lucia/Jason).
 
-## Installation (VODKA + ViceHook 0.9.1+)
+## Download & Installation (VODKA + ViceHook 0.9.1+)
+
+Download the latest prebuilt `.zip` from the **[Releases](https://github.com/naufalardh/apocalypsehook/releases/latest)** page (or [build from source](#building-from-source) below):
 
 1. Install [ViceHook](https://github.com/0x000NULL/vicehook/releases/latest) into your VODKA `mods\` folder.
-2. Copy `ApocalypseHook.asi` and `ApocalypseHook.ini` into your VODKA `mods\` folder (next to `ViceHook.dll`).
+2. Extract `ApocalypseHook.asi` and `ApocalypseHook.ini` from the latest release zip into your VODKA `mods\` folder (next to `ViceHook.dll`).
 3. Launch GTA VI story mode.
 
 ## Controls
