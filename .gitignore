@@ -1,0 +1,11 @@
+build/
+dist/
+SDK/
+*.obj
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.asi
+*.zip
+.vs/

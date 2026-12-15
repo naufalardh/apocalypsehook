@@ -1,0 +1,35 @@
+name: Build ApocalypseHook.asi
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch ViceHook SDK
+        shell: pwsh
+        run: |
+          git clone --depth 1 https://github.com/0x000NULL/vicehook.git vicehook-src
+          New-Item -ItemType Directory -Force -Path SDK/inc, SDK/lib | Out-Null
+          Copy-Item vicehook-src/SDK/inc/* SDK/inc/ -Recurse -Force
+          Copy-Item vicehook-src/SDK/lib/* SDK/lib/ -Recurse -Force
+
+      - name: Configure & Build
+        shell: pwsh
+        run: |
+          cmake -B build -A x64 -DVICEHOOK_SDK="$PWD/SDK"
+          cmake --build build --config Release
+
+      - name: Upload Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ApocalypseHook-asi
+          path: |
+            build/Release/ApocalypseHook.asi
+            ApocalypseHook.ini
