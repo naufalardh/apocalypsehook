@@ -393,7 +393,15 @@ float intensityMultiplier() {
     return 1.0f;
 }
 
-int maxActivePlanes()  { return (g_cfg.intensity == Intensity::Low) ? 1 : (g_cfg.intensity == Intensity::Extreme ? 3 : 2); }
+int maxActivePlanes()  {
+    switch (g_cfg.intensity) {
+        case Intensity::Low:     return 1;
+        case Intensity::Medium:  return 2;
+        case Intensity::High:    return 3;
+        case Intensity::Extreme: return 6;
+    }
+    return 2;
+}
 int maxActiveMeteors() { return (g_cfg.intensity == Intensity::Low) ? 2 : (g_cfg.intensity == Intensity::Extreme ? 6 : 4); }
 int maxBurnSpots()     { return (g_cfg.intensity == Intensity::Low) ? 6 : (g_cfg.intensity == Intensity::Extreme ? 14 : 10); }
 int maxRoadWrecks()    { return (g_cfg.intensity == Intensity::Low) ? 2 : (g_cfg.intensity == Intensity::Extreme ? 5 : 4); }
@@ -495,6 +503,30 @@ bool snapToGround(Vector3& pos) {
     return false;
 }
 
+Vector3 findRandomRoadPointAround(const Vector3& playerPos, float minR, float maxR, float* outHeading = nullptr) {
+    Vector3 probe = randomOffsetAround(playerPos, minR, maxR, -2.0f, 2.0f);
+
+    if (nativeExists(0x34DBCCABDC3002B3ull)) {
+        alignas(16) Vector3 roadPos{};
+        alignas(16) float   roadHeading[4] = {};
+        if (PATHFIND::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING(
+                probe,
+                reinterpret_cast<Any>(&roadPos),
+                reinterpret_cast<Any>(roadHeading),
+                1, 3.0f, FALSE)) {
+            float d = dist2D(roadPos, playerPos);
+            if (std::isfinite(roadPos.x) && std::isfinite(roadPos.y) && std::isfinite(roadPos.z) &&
+                d >= minR * 0.8f && d <= g_cfg.chaosRadius + 25.0f) {
+                if (outHeading && std::isfinite(roadHeading[0])) *outHeading = roadHeading[0];
+                return roadPos;
+            }
+        }
+    }
+    snapToGround(probe);
+    if (outHeading) *outHeading = rngFloat(0.0f, 360.0f);
+    return probe;
+}
+
 Vector3 findNearbyRoadPoint(const Vector3& playerPos, float* outHeading = nullptr) {
     float minR = std::min(18.0f, g_cfg.chaosRadius * 0.30f);
     float maxR = std::max(minR + 10.0f, g_cfg.chaosRadius * 0.90f);
@@ -549,7 +581,8 @@ void spawnCrashingPlane(const Vector3& playerPos, DWORD now) {
     if (nativeExists(0x5EF7C058F31248D7ull)) ENTITY::SET_ENTITY_HAS_GRAVITY(veh, TRUE);
     if (nativeExists(0x3465D18749B305EBull)) VEHICLE::SET_VEHICLE_ENGINE_ON(veh, TRUE, TRUE, FALSE);
 
-    float cruiseSpd = rngFloat(62.0f, 78.0f);
+    bool extreme = (g_cfg.intensity == Intensity::Extreme);
+    float cruiseSpd = extreme ? rngFloat(86.0f, 108.0f) : rngFloat(62.0f, 78.0f);
     if (nativeExists(0x0121BBE16337CEB2ull)) {
         Vector3 rot{ -4.0f, 0.0f, heading, 0.0f };
         ENTITY::SET_ENTITY_ROTATION(veh, rot, 2, TRUE);
@@ -558,7 +591,7 @@ void spawnCrashingPlane(const Vector3& playerPos, DWORD now) {
         VEHICLE::SET_VEHICLE_FORWARD_SPEED(veh, cruiseSpd, TRUE);
     }
     if (nativeExists(0x91692E90E3664484ull)) {
-        Vector3 vel{ std::cos(approachAngle) * cruiseSpd, std::sin(approachAngle) * cruiseSpd, -3.0f, 0.0f };
+        Vector3 vel{ std::cos(approachAngle) * cruiseSpd, std::sin(approachAngle) * cruiseSpd, extreme ? -6.0f : -3.0f, 0.0f };
         ENTITY::SET_ENTITY_VELOCITY(veh, vel);
     }
 
@@ -568,10 +601,10 @@ void spawnCrashingPlane(const Vector3& playerPos, DWORD now) {
     fp.dirX       = std::cos(approachAngle);
     fp.dirY       = std::sin(approachAngle);
     fp.heading    = heading;
-    fp.bankDeg    = (rngNext() & 1) ? 14.0f : -14.0f; // gentle steady bank, zero spinning
+    fp.bankDeg    = (rngNext() & 1) ? (extreme ? 22.0f : 14.0f) : (extreme ? -22.0f : -14.0f); // steady bank, zero spin
     fp.cruiseSpd  = cruiseSpd;
     fp.spawnTime  = now;
-    fp.diveStart  = now + static_cast<DWORD>(rngInt(1600, 2400));
+    fp.diveStart  = now + static_cast<DWORD>(extreme ? rngInt(950, 1550) : rngInt(1600, 2400));
     fp.lastTrail  = now;
     g_planes.push_back(fp);
 }
@@ -605,17 +638,27 @@ void updateFallingPlanes(const Vector3& playerPos, DWORD now) {
                                 ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING(fp.veh) != FALSE;
 
                 if (collided || heightAbove < 8.5f || pos.z <= fp.targetRoad.z + 4.0f) {
+                    bool extreme = (g_cfg.intensity == Intensity::Extreme);
                     fp.exploded   = true;
                     fp.impactTime = now;
-                    triggerExplosion(pos, 5 /* PLANE */, 2.8f, 1.4f);
-                    triggerExplosion(pos, 3 /* MOLOTOV FIRE POOL */, 2.0f, 0.4f);
+                    triggerExplosion(pos, 5 /* PLANE */, extreme ? 4.2f : 2.8f, extreme ? 2.0f : 1.4f);
+                    triggerExplosion(pos, 3 /* MOLOTOV FIRE POOL */, extreme ? 2.8f : 2.0f, 0.5f);
+                    if (extreme) {
+                        // Extreme mode: secondary chain-reaction fireballs across the crash zone!
+                        for (int b = 0; b < 3; ++b) {
+                            Vector3 bp = randomOffsetAround(pos, 5.0f, 13.0f, 0.2f, 2.0f);
+                            triggerExplosion(bp, (b == 0) ? 5 : 4 /* PLANE / ROCKET */, 2.6f, 1.0f);
+                            triggerExplosion(bp, 3 /* MOLOTOV */, 2.0f, 0.3f);
+                        }
+                    }
                     spawnCrashFireRing(pos, now);
                     if (nativeExists(0x13A896288A231261ull)) {
                         Entity none{};
                         VEHICLE::EXPLODE_VEHICLE(fp.veh, TRUE, FALSE, none);
                     }
-                    triggerCamShake(0.9f);
+                    triggerCamShake(extreme ? 1.6f : 0.9f);
                 } else {
+                    bool extreme = (g_cfg.intensity == Intensity::Extreme);
                     // Use locked approach direction so the plane NEVER flips or spins mid-air!
                     float remX = fp.targetRoad.x - pos.x;
                     float remY = fp.targetRoad.y - pos.y;
@@ -623,7 +666,7 @@ void updateFallingPlanes(const Vector3& playerPos, DWORD now) {
 
                     if (!fp.diving && (now >= fp.diveStart || alongDist < 115.0f)) {
                         fp.diving = true;
-                        triggerExplosion(pos, 3 /* ENGINE FIRE PUFF */, 0.5f, 0.2f);
+                        triggerExplosion(pos, extreme ? 5 : 3 /* ENGINE EXPLOSION */, extreme ? 1.3f : 0.5f, extreme ? 0.6f : 0.2f);
                         if (nativeExists(0x74B9AB107423A466ull)) VEHICLE::SET_VEHICLE_ENGINE_HEALTH(fp.veh, -400.0f);
                         if (nativeExists(0x5BB297DD3B238BE7ull)) FIRE::START_ENTITY_FIRE(fp.veh, 1.5f, 0, 0);
                     }
@@ -635,19 +678,21 @@ void updateFallingPlanes(const Vector3& playerPos, DWORD now) {
                             ENTITY::SET_ENTITY_ROTATION(fp.veh, rot, 2, TRUE);
                         }
                         if (nativeExists(0x91692E90E3664484ull)) {
-                            Vector3 vel{ fp.dirX * fp.cruiseSpd, fp.dirY * fp.cruiseSpd, -3.5f, 0.0f };
+                            Vector3 vel{ fp.dirX * fp.cruiseSpd, fp.dirY * fp.cruiseSpd, extreme ? -6.0f : -3.5f, 0.0f };
                             ENTITY::SET_ENTITY_VELOCITY(fp.veh, vel);
                         }
                     } else {
-                        // PHASE 2: Clean straight burning nosedive onto the road (gentle fixed bank, zero spin).
-                        float horizSpd = fp.cruiseSpd * 0.92f;
+                        // PHASE 2: Clean straight burning nosedive onto the road (steady fixed bank, zero spin).
+                        float horizSpd = fp.cruiseSpd * (extreme ? 1.02f : 0.92f);
                         float dz = fp.targetRoad.z - pos.z;
-                        float tToRoad = std::max(0.6f, std::max(25.0f, alongDist) / horizSpd);
-                        float downSpd = std::clamp(dz / tToRoad, -42.0f, -24.0f);
+                        float tToRoad = std::max(0.5f, std::max(25.0f, alongDist) / horizSpd);
+                        float downSpd = extreme
+                            ? std::clamp(dz / tToRoad, -58.0f, -34.0f)
+                            : std::clamp(dz / tToRoad, -42.0f, -24.0f);
 
                         float pitchDeg = std::clamp(
                             std::atan2(downSpd, horizSpd) * (180.0f / kPi),
-                            -40.0f, -18.0f);
+                            extreme ? -48.0f : -40.0f, -18.0f);
 
                         if (nativeExists(0x0121BBE16337CEB2ull)) {
                             Vector3 rot{ pitchDeg, fp.bankDeg, fp.heading, 0.0f };
@@ -657,9 +702,13 @@ void updateFallingPlanes(const Vector3& playerPos, DWORD now) {
                             Vector3 vel{ fp.dirX * horizSpd, fp.dirY * horizSpd, downSpd, 0.0f };
                             ENTITY::SET_ENTITY_VELOCITY(fp.veh, vel);
                         }
-                        if (now - fp.lastTrail >= 420) {
+                        if (now - fp.lastTrail >= (extreme ? 320u : 420u)) {
                             fp.lastTrail = now;
-                            if (nativeExists(0x5BB297DD3B238BE7ull)) FIRE::START_ENTITY_FIRE(fp.veh, 1.0f, 0, 0);
+                            if (nativeExists(0x5BB297DD3B238BE7ull)) FIRE::START_ENTITY_FIRE(fp.veh, 1.5f, 0, 0);
+                            if (extreme) {
+                                // Mid-air fireball trail in Extreme mode!
+                                triggerExplosion(pos, 3 /* MOLOTOV PUFF */, 0.8f, 0.15f);
+                            }
                         }
                     }
                 }
@@ -1137,11 +1186,13 @@ void spawnGangWarWave(const Vector3& playerPos, DWORD now) {
 
     applyRiotRelationships(true);
 
-    // Pick a road/sidewalk anchor inside the selected Chaos Radius (biased ahead of camera).
+    // Pick a truly random 360° road/sidewalk anchor around the player inside Chaos Radius (never right in front).
+    float minR = std::min(24.0f, g_cfg.chaosRadius * 0.35f);
+    float maxR = std::max(minR + 12.0f, g_cfg.chaosRadius * 0.95f);
     float roadHeading = 0.0f;
-    Vector3 anchor = findNearbyRoadPoint(playerPos, &roadHeading);
-    if (dist2D(anchor, playerPos) < 16.0f) {
-        anchor = randomOffsetBiased(playerPos, 20.0f, std::max(28.0f, g_cfg.chaosRadius * 0.85f), 0.0f, 0.0f);
+    Vector3 anchor = findRandomRoadPointAround(playerPos, minR, maxR, &roadHeading);
+    if (dist2D(anchor, playerPos) < minR * 0.75f) {
+        anchor = randomOffsetAround(playerPos, minR, maxR, 0.0f, 0.0f);
         snapToGround(anchor);
     }
 
@@ -2100,7 +2151,14 @@ void scriptMain() {
 
             if (g_cfg.fallingPlanes && now >= g_nextPlaneMs) {
                 spawnCrashingPlane(playerPos, now);
-                g_nextPlaneMs = now + static_cast<DWORD>(rngFloat(4500.0f, 8500.0f) * mul);
+                if (g_cfg.intensity == Intensity::Extreme && (rngNext() % 2) == 0) {
+                    // Extreme mode: occasional twin crashing planes from different sky angles!
+                    spawnCrashingPlane(playerPos, now);
+                }
+                g_nextPlaneMs = now + static_cast<DWORD>(
+                    (g_cfg.intensity == Intensity::Extreme)
+                        ? rngFloat(1500.0f, 3000.0f)
+                        : rngFloat(4500.0f, 8500.0f) * mul);
             }
 
             if (g_cfg.meteorShower && now >= g_nextMeteorMs) {
