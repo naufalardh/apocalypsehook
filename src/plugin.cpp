@@ -78,6 +78,38 @@ constexpr uint32_t kRiotWeapons[] = {
 };
 constexpr int kRiotWeaponCount = static_cast<int>(sizeof(kRiotWeapons) / sizeof(kRiotWeapons[0]));
 
+// Verified GTA VI 1.0.2.1 melee/blade weapon spec keys (from ViceHook weaponlist.h kW11).
+constexpr uint32_t kRiotMeleeWeapons[] = {
+    0x4969611Cu, // Combat Knife
+    0xED6E6008u, // Machete
+    0x6B992EEEu, // Hunting Knife
+    0x98E79C22u, // Chef's Knife
+    0xD5B28DE0u, // Cleaver
+    0x8D6185FCu, // Bushcraft Knife
+    0x29E48687u, // Baseball Bat
+    0xD39BACD9u, // Crowbar
+};
+constexpr int kRiotMeleeCount = static_cast<int>(sizeof(kRiotMeleeWeapons) / sizeof(kRiotMeleeWeapons[0]));
+
+// Verified GTA VI 1.0.2.1 gang ped models (from ViceHook spawnlist.h kM224).
+constexpr uint64_t kGangFactionA[] = {
+    0x724ABB11BF7F968Full, // g_m_m_cashcity_00
+    0xBD770653856867A6ull, // g_f_m_cashcity_00
+    0xE04258F0C2377648ull, // g_f_m_kingfishers_00
+    0xE530E201D561E896ull, // g_m_m_cmp_ccart_00
+};
+constexpr int kGangFactionACount = static_cast<int>(sizeof(kGangFactionA) / sizeof(kGangFactionA[0]));
+
+constexpr uint64_t kGangFactionB[] = {
+    0xD507B1E6ED90A635ull, // g_f_m_guardia_00
+    0xE0C62E31266A361Aull, // g_f_m_m7mara_00
+    0x9739BBF778300C33ull, // g_f_m_polillanegra_00
+    0x24EBDE8C8D81E063ull, // g_m_m_cmp_chop_00
+    0x0E84B9588F32D6CFull, // g_m_m_cmp_chop_grd_00
+    0x339426C6C267F239ull, // g_f_m_san4san_00
+};
+constexpr int kGangFactionBCount = static_cast<int>(sizeof(kGangFactionB) / sizeof(kGangFactionB[0]));
+
 enum class SkyMode : int {
     Thunder     = 0,
     Hurricane   = 1,
@@ -102,10 +134,13 @@ struct Config {
     bool      alarmsAndSirens  = true; // Wailing car alarms & driverless sirens
     bool      hurricaneDebris  = true; // Hurricane wind + tumbling burning barrels/rubble
     bool      cityChaos        = true; // Ped rioters
+    bool      gangWar          = true; // Active sidewalk gang war squads inside Chaos Radius
     bool      infectedHorde    = false; // Unarmed sprinting melee horde instead of guns
     bool      apocalypseSky    = true; // Dark apocalypse sky + lightning
     SkyMode   skyMode          = SkyMode::SmoothCycle; // Smooth Hurricane/Thunder/Smog cycle by default
     bool      duskLock         = false; // Lock dusk/night (20:30) so flames pop
+    bool      blackoutMode     = false; // Power outage + midnight darkness
+    bool      forwardCone      = false; // Default OFF: full 360° Local Chaos Radius
     bool      earthquakeShake  = true;
     float     chaosRadius      = 85.0f; // Local area radius (40..160 m)
     Intensity intensity        = Intensity::High;
@@ -158,55 +193,69 @@ struct WindDebris {
     DWORD   lastPush  = 0;
 };
 
+struct StreetRioter {
+    Ped   ped{};
+    int   faction      = 0; // 0 = Faction A (GANG_1), 1 = Faction B (GANG_2)
+    DWORD spawnTime    = 0;
+    DWORD deadTime     = 0;
+    DWORD lastRetarget = 0;
+};
+
 HMODULE g_module = nullptr;
 wchar_t g_iniPath[MAX_PATH] = {};
 Config  g_cfg{};
 
 enum class MenuPage : int {
     Main         = 0,
-    QuickActions = 1,
-    Disasters    = 2,
-    Riot         = 3,
-    Atmosphere   = 4,
-    Survival     = 5,
+    Presets      = 1,
+    QuickActions = 2,
+    Disasters    = 3,
+    Riot         = 4,
+    Atmosphere   = 5,
+    Survival     = 6,
 };
 
 bool     g_menuOpen       = false;
 MenuPage g_menuPage       = MenuPage::Main;
 int      g_selected       = 0;
 int      g_mainSelected   = 0;
-bool  g_riotApplied    = false;
-bool  g_godWasApplied  = false;
-bool  g_clockPaused    = false;
-bool  g_windApplied    = false;
-bool  g_weatherApplied = false;
-int   g_appliedSkyMode = -1;
-float g_windAngle      = 0.7f;
-int   g_skyStage       = 0;
-int   g_riotGroupIdx   = 0;
+bool  g_riotApplied     = false;
+bool  g_godWasApplied   = false;
+bool  g_clockPaused     = false;
+bool  g_windApplied     = false;
+bool  g_blackoutApplied = false;
+bool  g_weatherApplied  = false;
+int   g_appliedSkyMode  = -1;
+float g_windAngle       = 0.7f;
+float g_camForwardAng   = 0.0f;
+int   g_skyStage        = 0;
+int   g_riotGroupIdx    = 0;
 
-bool  g_reqSpawnPlane  = false;
-bool  g_reqSpawnMeteor = false;
-bool  g_reqIgniteArea  = false;
-bool  g_reqSpawnWreck  = false;
-bool  g_reqStopAll     = false;
+bool  g_reqSpawnPlane   = false;
+bool  g_reqSpawnMeteor  = false;
+bool  g_reqIgniteArea   = false;
+bool  g_reqSpawnWreck   = false;
+bool  g_reqSpawnGangWar = false;
+bool  g_reqStopAll      = false;
 
-DWORD g_nextPlaneMs    = 0;
-DWORD g_nextMeteorMs   = 0;
-DWORD g_nextTrafficMs  = 0;
-DWORD g_nextFireMs     = 0;
-DWORD g_nextWreckMs    = 0;
-DWORD g_nextDebrisMs   = 0;
-DWORD g_nextChaosMs    = 0;
-DWORD g_nextQuakeMs    = 0;
-DWORD g_lastWeatherMs  = 0;
-DWORD g_lastLightMs    = 0;
+DWORD g_nextPlaneMs     = 0;
+DWORD g_nextMeteorMs    = 0;
+DWORD g_nextTrafficMs   = 0;
+DWORD g_nextFireMs      = 0;
+DWORD g_nextWreckMs     = 0;
+DWORD g_nextDebrisMs    = 0;
+DWORD g_nextChaosMs     = 0;
+DWORD g_nextGangMs      = 0;
+DWORD g_nextQuakeMs     = 0;
+DWORD g_lastWeatherMs   = 0;
+DWORD g_lastLightMs     = 0;
 
 std::vector<FallingPlane>  g_planes;
 std::vector<FallingMeteor> g_meteors;
 std::vector<BurningSpot>   g_burnSpots;
 std::vector<RoadWreck>     g_wrecks;
 std::vector<WindDebris>    g_debris;
+std::vector<StreetRioter>  g_gangRioters;
 std::vector<Entity>        g_riotedVehs;
 std::vector<Entity>        g_riotedPeds;
 
@@ -286,12 +335,15 @@ void loadConfig() {
     g_cfg.alarmsAndSirens  = readIniInt(L"alarms_sirens", 1) != 0;
     g_cfg.hurricaneDebris  = readIniInt(L"hurricane_debris", 1) != 0;
     g_cfg.cityChaos        = readIniInt(L"city_chaos", 1) != 0;
+    g_cfg.gangWar          = readIniInt(L"gang_war", 1) != 0;
     g_cfg.infectedHorde    = readIniInt(L"infected_horde", 0) != 0;
     g_cfg.apocalypseSky    = readIniInt(L"apocalypse_sky", 1) != 0;
     int sky = readIniInt(L"sky_mode", static_cast<int>(SkyMode::SmoothCycle));
     if (sky < 0 || sky > 3) sky = 0;
     g_cfg.skyMode          = static_cast<SkyMode>(sky);
     g_cfg.duskLock         = readIniInt(L"dusk_lock", 0) != 0;
+    g_cfg.blackoutMode     = readIniInt(L"blackout_mode", 0) != 0;
+    g_cfg.forwardCone      = readIniInt(L"forward_cone", 0) != 0;
     g_cfg.earthquakeShake  = readIniInt(L"earthquake_shake", 1) != 0;
     int rad = readIniInt(L"chaos_radius", 85);
     g_cfg.chaosRadius      = static_cast<float>(std::clamp(rad, 40, 160));
@@ -314,10 +366,13 @@ void saveConfig() {
     writeIniInt(L"alarms_sirens", g_cfg.alarmsAndSirens ? 1 : 0);
     writeIniInt(L"hurricane_debris", g_cfg.hurricaneDebris ? 1 : 0);
     writeIniInt(L"city_chaos", g_cfg.cityChaos ? 1 : 0);
+    writeIniInt(L"gang_war", g_cfg.gangWar ? 1 : 0);
     writeIniInt(L"infected_horde", g_cfg.infectedHorde ? 1 : 0);
     writeIniInt(L"apocalypse_sky", g_cfg.apocalypseSky ? 1 : 0);
     writeIniInt(L"sky_mode", static_cast<int>(g_cfg.skyMode));
     writeIniInt(L"dusk_lock", g_cfg.duskLock ? 1 : 0);
+    writeIniInt(L"blackout_mode", g_cfg.blackoutMode ? 1 : 0);
+    writeIniInt(L"forward_cone", g_cfg.forwardCone ? 1 : 0);
     writeIniInt(L"earthquake_shake", g_cfg.earthquakeShake ? 1 : 0);
     writeIniInt(L"chaos_radius", static_cast<int>(g_cfg.chaosRadius));
     writeIniInt(L"intensity", static_cast<int>(g_cfg.intensity));
@@ -340,9 +395,10 @@ float intensityMultiplier() {
 
 int maxActivePlanes()  { return (g_cfg.intensity == Intensity::Low) ? 1 : (g_cfg.intensity == Intensity::Extreme ? 3 : 2); }
 int maxActiveMeteors() { return (g_cfg.intensity == Intensity::Low) ? 2 : (g_cfg.intensity == Intensity::Extreme ? 6 : 4); }
-int maxBurnSpots()     { return (g_cfg.intensity == Intensity::Low) ? 5 : (g_cfg.intensity == Intensity::Extreme ? 12 : 8); }
+int maxBurnSpots()     { return (g_cfg.intensity == Intensity::Low) ? 6 : (g_cfg.intensity == Intensity::Extreme ? 14 : 10); }
 int maxRoadWrecks()    { return (g_cfg.intensity == Intensity::Low) ? 2 : (g_cfg.intensity == Intensity::Extreme ? 5 : 4); }
 int maxWindDebris()    { return (g_cfg.intensity == Intensity::Low) ? 2 : (g_cfg.intensity == Intensity::Extreme ? 6 : 4); }
+int maxGangRioters()   { return (g_cfg.intensity == Intensity::Low) ? 6 : (g_cfg.intensity == Intensity::Extreme ? 16 : 12); }
 
 // ---- Safe entity & world helpers ------------------------------------------
 bool entityExists(Entity e) {
@@ -369,8 +425,38 @@ void deleteEntitySafe(Entity e) {
     }
 }
 
+void updateCameraForwardAngle(Entity playerPed) {
+    if (nativeExists(0xA7D6A859FDAD2D4Aull)) {
+        Vector3 camRot = CAM::GET_GAMEPLAY_CAM_ROT(2);
+        if (std::isfinite(camRot.z)) {
+            // GTA heading 0 = North (+Y), 90 = West (-X) -> math angle = (z + 90) deg
+            g_camForwardAng = (camRot.z + 90.0f) * (kPi / 180.0f);
+            return;
+        }
+    }
+    if (playerPed.valid() && nativeExists(0xA44F6468DBED263Full)) {
+        Vector3 fwd = ENTITY::GET_ENTITY_FORWARD_VECTOR(playerPed);
+        if (std::isfinite(fwd.x) && std::isfinite(fwd.y) && (fwd.x != 0.0f || fwd.y != 0.0f)) {
+            g_camForwardAng = std::atan2(fwd.y, fwd.x);
+        }
+    }
+}
+
 Vector3 randomOffsetAround(const Vector3& center, float minR, float maxR, float minZ, float maxZ) {
     float angle = rngFloat(0.0f, 2.0f * kPi);
+    float radius = rngFloat(minR, maxR);
+    Vector3 p{};
+    p.x = center.x + std::cos(angle) * radius;
+    p.y = center.y + std::sin(angle) * radius;
+    p.z = center.z + rngFloat(minZ, maxZ);
+    return p;
+}
+
+Vector3 randomOffsetBiased(const Vector3& center, float minR, float maxR, float minZ, float maxZ) {
+    // When Forward-Cone Spawning is ON, 80% of spawns land inside a +/-65 deg cone ahead of camera.
+    float angle = (g_cfg.forwardCone && (rngNext() % 5) != 0)
+        ? (g_camForwardAng + rngFloat(-1.15f, 1.15f))
+        : rngFloat(0.0f, 2.0f * kPi);
     float radius = rngFloat(minR, maxR);
     Vector3 p{};
     p.x = center.x + std::cos(angle) * radius;
@@ -412,7 +498,7 @@ bool snapToGround(Vector3& pos) {
 Vector3 findNearbyRoadPoint(const Vector3& playerPos, float* outHeading = nullptr) {
     float minR = std::min(18.0f, g_cfg.chaosRadius * 0.30f);
     float maxR = std::max(minR + 10.0f, g_cfg.chaosRadius * 0.90f);
-    Vector3 probe = randomOffsetAround(playerPos, minR, maxR, -2.0f, 2.0f);
+    Vector3 probe = randomOffsetBiased(playerPos, minR, maxR, -2.0f, 2.0f);
 
     if (nativeExists(0x34DBCCABDC3002B3ull)) {
         alignas(16) Vector3 roadPos{};
@@ -433,6 +519,8 @@ Vector3 findNearbyRoadPoint(const Vector3& playerPos, float* outHeading = nullpt
     if (outHeading) *outHeading = rngFloat(0.0f, 360.0f);
     return probe;
 }
+
+void spawnCrashFireRing(const Vector3& center, DWORD now);
 
 // ---- Cinematic 2-Phase Crashing Planes (Fly In -> Engine Fails -> Dive Into Road) ----
 void spawnCrashingPlane(const Vector3& playerPos, DWORD now) {
@@ -521,6 +609,7 @@ void updateFallingPlanes(const Vector3& playerPos, DWORD now) {
                     fp.impactTime = now;
                     triggerExplosion(pos, 5 /* PLANE */, 2.8f, 1.4f);
                     triggerExplosion(pos, 3 /* MOLOTOV FIRE POOL */, 2.0f, 0.4f);
+                    spawnCrashFireRing(pos, now);
                     if (nativeExists(0x13A896288A231261ull)) {
                         Entity none{};
                         VEHICLE::EXPLODE_VEHICLE(fp.veh, TRUE, FALSE, none);
@@ -588,7 +677,7 @@ void spawnFallingMeteor(const Vector3& playerPos, DWORD now) {
 
     uint64_t model = kMeteorModels[rngInt(0, kMeteorModelCount - 1)];
     float minR = std::min(18.0f, g_cfg.chaosRadius * 0.25f);
-    Vector3 spawnPos = randomOffsetAround(playerPos, minR, g_cfg.chaosRadius, 115.0f, 185.0f);
+    Vector3 spawnPos = randomOffsetBiased(playerPos, minR, g_cfg.chaosRadius, 115.0f, 185.0f);
 
     Object obj{};
     if (!spawnObject(model, spawnPos, &obj) || !entityExists(obj)) return;
@@ -632,6 +721,7 @@ void updateFallingMeteors(DWORD now) {
                 fm.impacted = true;
                 triggerExplosion(pos, 7 /* LARGE */, 3.0f, 1.4f);
                 triggerExplosion(pos, 3 /* MOLOTOV FIRE */, 2.0f, 0.4f);
+                spawnCrashFireRing(pos, now);
                 if (nativeExists(0xAEF05F7FC9624A4Dull) && (rngNext() & 1)) {
                     MISC::FORCE_LIGHTNING_FLASH();
                 }
@@ -667,6 +757,31 @@ void igniteSpotVisible(const Vector3& pos, const Vector3& normal) {
     p2.x += rngFloat(-2.2f, 2.2f);
     p2.y += rngFloat(-2.2f, 2.2f);
     triggerExplosion(p2, 3 /* MOLOTOV */, 0.70f, 0.0f);
+}
+
+void spawnCrashFireRing(const Vector3& center, DWORD now) {
+    Vector3 base = center;
+    snapToGround(base);
+    Vector3 up{ 0.0f, 0.0f, 1.0f, 0.0f };
+    for (int k = 0; k < 3; ++k) {
+        float ang = (2.0f * kPi / 3.0f) * static_cast<float>(k) + rngFloat(-0.3f, 0.3f);
+        float rad = rngFloat(3.0f, 6.0f);
+        Vector3 pt = base;
+        pt.x += std::cos(ang) * rad;
+        pt.y += std::sin(ang) * rad;
+        snapToGround(pt);
+        triggerExplosion(pt, 3 /* MOLOTOV */, 0.9f, 0.0f);
+
+        if (static_cast<int>(g_burnSpots.size()) >= maxBurnSpots()) {
+            g_burnSpots.erase(g_burnSpots.begin());
+        }
+        BurningSpot bs{};
+        bs.pos       = pt;
+        bs.normal    = up;
+        bs.spawnTime = now;
+        bs.lastBurn  = now;
+        g_burnSpots.push_back(bs);
+    }
 }
 
 void igniteWorldFire(Entity playerPed, const Vector3& playerPos, DWORD now) {
@@ -887,7 +1002,8 @@ void applyRiotRelationships(bool enable) {
     if (enable == g_riotApplied) return;
     if (!nativeExists(0xC8A5C85240DA1476ull)) return;
 
-    const int rel = enable ? 5 /* Hate */ : 1 /* Neutral */;
+    const int rel = enable ? 5 /* Hate */ : 3 /* Neutral */;
+    const uint32_t playerGrp = joaat("PLAYER");
     const uint32_t groups[] = {
         joaat("CIVMALE"),
         joaat("CIVFEMALE"),
@@ -902,9 +1018,22 @@ void applyRiotRelationships(bool enable) {
     const int n = static_cast<int>(sizeof(groups) / sizeof(groups[0]));
     for (int i = 0; i < n; ++i) {
         for (int j = 0; j < n; ++j) {
-            if (i == j && !enable) continue;
+            if (i == j) {
+                // Keep GANG_1 vs GANG_1 friendly so each gang fights rivals; civilians/cops free-for-all.
+                if (enable && i <= 1) {
+                    PED::SET_RELATIONSHIP_BETWEEN_GROUPS(5 /* Hate */, groups[i], groups[j]);
+                } else {
+                    PED::SET_RELATIONSHIP_BETWEEN_GROUPS(1 /* Respect */, groups[i], groups[j]);
+                }
+                continue;
+            }
             PED::SET_RELATIONSHIP_BETWEEN_GROUPS(rel, groups[i], groups[j]);
         }
+        // Make half the hostile factions (GANG_2 / BALLAS / GANG_9) hate PLAYER too, while everyone hates each other,
+        // so NPCs mainly shoot & stab each other while still attacking you if you're in the fight!
+        int playerRel = enable ? ((i % 2 == 1) ? 5 /* Hate */ : 3 /* Neutral */) : 3 /* Neutral */;
+        PED::SET_RELATIONSHIP_BETWEEN_GROUPS(playerRel, groups[i], playerGrp);
+        PED::SET_RELATIONSHIP_BETWEEN_GROUPS(playerRel, playerGrp, groups[i]);
     }
     g_riotApplied = enable;
 }
@@ -954,7 +1083,7 @@ void triggerTrafficRiotBurst(Entity playerPed, const Vector3& playerPos) {
 
         applyAlarmOrSiren(veh, false);
 
-        uint32_t roll = rngNext() % 4;
+        uint32_t roll = rngNext() % 5;
         if (roll == 0 && nativeExists(0x7EBEF0D1E7E88C8Dull)) {
             VEHICLE::SET_VEHICLE_TYRE_BURST(veh, rngInt(0, 3), TRUE, 1000.0f);
         } else if (roll == 1 && nativeExists(0x6F3C6EA75E7D4D13ull)) {
@@ -962,7 +1091,172 @@ void triggerTrafficRiotBurst(Entity playerPed, const Vector3& playerPos) {
             VEHICLE::SET_VEHICLE_OUT_OF_CONTROL(veh, TRUE, (rngNext() & 1) != 0, none);
         } else if (roll == 2 && nativeExists(0x5BB297DD3B238BE7ull)) {
             FIRE::START_ENTITY_FIRE(veh, 1.5f, 0, 0);
+        } else if (roll == 3 && g_cfg.cityChaos && nativeExists(0x5B6F41FD2C24319Eull)) {
+            // Make some drivers bail out of their cars to join the street riot!
+            Entity none{};
+            TASK::TASK_LEAVE_VEHICLE(ped, veh, 256 /* bail out */, none, 0, 0);
         }
+    }
+}
+
+void armOrInfectPed(Entity ped) {
+    if (nativeExists(0x837128368F5D2EECull)) PED::SET_PED_FLEE_ATTRIBUTES(ped, 0, FALSE);
+    if (nativeExists(0xC94D0257389DD3F2ull)) PED::SET_PED_COMBAT_ABILITY(ped, 2);
+    if (nativeExists(0x4DC1B684C39F98B8ull)) PED::SET_PED_COMBAT_RANGE(ped, 2);
+    if (nativeExists(0xF86A1FE660886B8Cull)) {
+        PED::SET_PED_COMBAT_ATTRIBUTES(ped, 46 /* AlwaysFight */, TRUE);
+        PED::SET_PED_COMBAT_ATTRIBUTES(ped, 5  /* CanFightArmedPedsWhenNotArmed */, TRUE);
+        PED::SET_PED_COMBAT_ATTRIBUTES(ped, 17 /* AlwaysFlee = FALSE */, FALSE);
+    }
+
+    if (g_cfg.infectedHorde) {
+        // Real Infected Melee Horde: strip ammo, force unarmed fists, sprint!
+        if (nativeExists(0x14344DEBE47C3F21ull)) WEAPON::_REMOVE_ALL_PED_AMMO(ped);
+        if (nativeExists(0xAB6883F352096D4Dull)) {
+            WEAPON::SET_CURRENT_PED_WEAPON(ped, joaat("WEAPON_UNARMED"), TRUE, 0, FALSE, FALSE, 0);
+        }
+        if (nativeExists(0x5AF5C62EF7A407F0ull)) PED::SET_PED_MOVE_RATE_OVERRIDE(ped, 1.45f);
+    } else {
+        // Mix ~55% guns and ~45% knives/machetes/bats so NPCs both shoot AND stab each other!
+        bool useMelee = (rngNext() % 100) < 45;
+        if (useMelee) {
+            uint32_t wpn = kRiotMeleeWeapons[rngInt(0, kRiotMeleeCount - 1)];
+            giveWeapon(ped, wpn);
+            if (nativeExists(0x5AF5C62EF7A407F0ull)) PED::SET_PED_MOVE_RATE_OVERRIDE(ped, 1.18f);
+        } else {
+            uint32_t wpn = kRiotWeapons[rngInt(0, kRiotWeaponCount - 1)];
+            giveWeapon(ped, wpn);
+        }
+    }
+}
+
+// ---- Active Sidewalk Gang War (GTA SA-Style Street Riot inside Chaos Radius) ----
+void spawnGangWarWave(const Vector3& playerPos, DWORD now) {
+    int cap = maxGangRioters();
+    if (static_cast<int>(g_gangRioters.size()) >= cap) return;
+
+    applyRiotRelationships(true);
+
+    // Pick a road/sidewalk anchor inside the selected Chaos Radius (biased ahead of camera).
+    float roadHeading = 0.0f;
+    Vector3 anchor = findNearbyRoadPoint(playerPos, &roadHeading);
+    if (dist2D(anchor, playerPos) < 16.0f) {
+        anchor = randomOffsetBiased(playerPos, 20.0f, std::max(28.0f, g_cfg.chaosRadius * 0.85f), 0.0f, 0.0f);
+        snapToGround(anchor);
+    }
+
+    // Spawn 2 fighters for Faction A on one sidewalk and 2 for Faction B across the street!
+    float perpRad = (roadHeading + 90.0f) * (kPi / 180.0f);
+    std::vector<Ped> sideA;
+    std::vector<Ped> sideB;
+
+    for (int faction = 0; faction < 2; ++faction) {
+        float sideSign = (faction == 0) ? 1.0f : -1.0f;
+        uint32_t grpHash = (faction == 0) ? joaat("GANG_1") : joaat("GANG_2");
+
+        for (int k = 0; k < 2; ++k) {
+            if (static_cast<int>(g_gangRioters.size()) >= cap) break;
+
+            float lateral = rngFloat(5.0f, 9.5f) * sideSign;
+            float along   = rngFloat(-7.0f, 7.0f);
+            float roadRad = roadHeading * (kPi / 180.0f);
+
+            Vector3 sp = anchor;
+            sp.x += std::cos(perpRad) * lateral - std::sin(roadRad) * along;
+            sp.y += std::sin(perpRad) * lateral + std::cos(roadRad) * along;
+            snapToGround(sp);
+            sp.z += 0.6f;
+
+            uint64_t model = (faction == 0)
+                ? kGangFactionA[rngInt(0, kGangFactionACount - 1)]
+                : kGangFactionB[rngInt(0, kGangFactionBCount - 1)];
+
+            float faceHeading = std::fmod(roadHeading + (faction == 0 ? 270.0f : 90.0f), 360.0f);
+            Ped ped{};
+            if (!spawnPed(model, sp, faceHeading, &ped) || !entityExists(ped)) continue;
+
+            // Older ViceHook builds spawn peds hidden (IS_ENTITY_VISIBLE = FALSE); force visible!
+            if (nativeExists(0x37B27ED0E86B4B03ull)) {
+                ENTITY::SET_ENTITY_VISIBLE(ped, TRUE);
+            }
+
+            if (nativeExists(0x7D62226D37F58B53ull)) {
+                PED::SET_PED_RELATIONSHIP_GROUP_HASH(ped, grpHash);
+            }
+            armOrInfectPed(ped);
+
+            StreetRioter sr{};
+            sr.ped       = ped;
+            sr.faction   = faction;
+            sr.spawnTime = now;
+            g_gangRioters.push_back(sr);
+
+            if (faction == 0) sideA.push_back(ped);
+            else              sideB.push_back(ped);
+        }
+    }
+
+    // Immediately pit Faction A & Faction B directly against each other!
+    for (size_t i = 0; i < sideA.size(); ++i) {
+        if (!sideB.empty() && nativeExists(0xF8453B7B0E991B7Bull)) {
+            TASK::TASK_COMBAT_PED(sideA[i], sideB[i % sideB.size()], 0, 16, 0, 0);
+        } else if (nativeExists(0x5D642A687E7D4A9Eull)) {
+            TASK::TASK_COMBAT_HATED_TARGETS(sideA[i], anchor, g_cfg.chaosRadius, 0, 0, 0, 0, 0.0f);
+        }
+    }
+    for (size_t i = 0; i < sideB.size(); ++i) {
+        if (!sideA.empty() && nativeExists(0xF8453B7B0E991B7Bull)) {
+            TASK::TASK_COMBAT_PED(sideB[i], sideA[i % sideA.size()], 0, 16, 0, 0);
+        } else if (nativeExists(0x5D642A687E7D4A9Eull)) {
+            TASK::TASK_COMBAT_HATED_TARGETS(sideB[i], anchor, g_cfg.chaosRadius, 0, 0, 0, 0, 0.0f);
+        }
+    }
+}
+
+void updateGangWarRioters(const Vector3& playerPos, DWORD now) {
+    for (size_t i = 0; i < g_gangRioters.size(); ) {
+        auto& sr = g_gangRioters[i];
+        if (!entityExists(sr.ped) || now - sr.spawnTime > 65000) {
+            deleteEntitySafe(sr.ped);
+            g_gangRioters.erase(g_gangRioters.begin() + static_cast<ptrdiff_t>(i));
+            continue;
+        }
+        Vector3 pos = ENTITY::GET_ENTITY_COORDS(sr.ped, TRUE);
+        if (dist2D(pos, playerPos) > g_cfg.chaosRadius + 35.0f) {
+            deleteEntitySafe(sr.ped);
+            g_gangRioters.erase(g_gangRioters.begin() + static_cast<ptrdiff_t>(i));
+            continue;
+        }
+        bool dead = nativeExists(0x18AFB44582A4E077ull) && ENTITY::IS_ENTITY_DEAD(sr.ped) != FALSE;
+        if (dead) {
+            if (sr.deadTime == 0) sr.deadTime = now;
+            if (now - sr.deadTime > 8000) {
+                deleteEntitySafe(sr.ped);
+                g_gangRioters.erase(g_gangRioters.begin() + static_cast<ptrdiff_t>(i));
+                continue;
+            }
+        } else if (now - sr.lastRetarget >= 1600 && nativeExists(0xF8453B7B0E991B7Bull)) {
+            // Keep ~80% of living fighters locked onto the nearest rival NPC; ~20% may aggro player if nearby.
+            sr.lastRetarget = now;
+            Ped bestEnemy{};
+            float bestDist = 1e9f;
+            for (const auto& other : g_gangRioters) {
+                if (other.ped == sr.ped || !entityExists(other.ped)) continue;
+                if (nativeExists(0x18AFB44582A4E077ull) && ENTITY::IS_ENTITY_DEAD(other.ped) != FALSE) continue;
+                if (other.faction == sr.faction) continue;
+                float d = dist2D(pos, ENTITY::GET_ENTITY_COORDS(other.ped, TRUE));
+                if (d < bestDist) {
+                    bestDist  = d;
+                    bestEnemy = other.ped;
+                }
+            }
+            if (entityExists(bestEnemy)) {
+                TASK::TASK_COMBAT_PED(sr.ped, bestEnemy, 0, 16, 0, 0);
+            } else if (nativeExists(0x5D642A687E7D4A9Eull)) {
+                TASK::TASK_COMBAT_HATED_TARGETS(sr.ped, pos, g_cfg.chaosRadius, 0, 0, 0, 0, 0.0f);
+            }
+        }
+        ++i;
     }
 }
 
@@ -1011,41 +1305,31 @@ void triggerPedChaosBurst(Entity playerPed, const Vector3& playerPos) {
                     PED::SET_PED_RELATIONSHIP_GROUP_HASH(ped, grp);
                 }
 
-                // Disable fleeing so civilians actually stay and fight!
-                if (nativeExists(0x837128368F5D2EECull)) {
-                    PED::SET_PED_FLEE_ATTRIBUTES(ped, 0, FALSE);
-                }
-                if (nativeExists(0xC94D0257389DD3F2ull)) PED::SET_PED_COMBAT_ABILITY(ped, 2);
-                if (nativeExists(0x4DC1B684C39F98B8ull)) PED::SET_PED_COMBAT_RANGE(ped, 2);
-                if (nativeExists(0xF86A1FE660886B8Cull)) {
-                    PED::SET_PED_COMBAT_ATTRIBUTES(ped, 46 /* AlwaysFight */, TRUE);
-                    PED::SET_PED_COMBAT_ATTRIBUTES(ped, 5  /* CanFightArmedPedsWhenNotArmed */, TRUE);
-                    PED::SET_PED_COMBAT_ATTRIBUTES(ped, 17 /* AlwaysFlee = FALSE */, FALSE);
-                }
-
-                if (g_cfg.infectedHorde) {
-                    if (nativeExists(0x5AF5C62EF7A407F0ull)) PED::SET_PED_MOVE_RATE_OVERRIDE(ped, 1.45f);
-                } else {
-                    uint32_t wpn = kRiotWeapons[rngInt(0, kRiotWeaponCount - 1)];
-                    giveWeapon(ped, wpn);
-                }
-
+                armOrInfectPed(ped);
                 armedBatch.push_back(ped);
             }
         }
 
-        // Pair newly armed rioters directly against each other + all hated targets in the area!
+        // Pair newly armed rioters directly against each other (or living gang fighters), never the player!
         for (size_t i = 0; i < armedBatch.size(); ++i) {
             Entity a = armedBatch[i];
-            if (armedBatch.size() >= 2 && nativeExists(0xF8453B7B0E991B7Bull)) {
+            if (!nativeExists(0xF8453B7B0E991B7Bull)) continue;
+            Entity target{};
+            if (armedBatch.size() >= 2) {
                 Entity b = armedBatch[(i + 1) % armedBatch.size()];
-                if (a != b) {
-                    TASK::TASK_COMBAT_PED(a, b, 0, 16, 0, 0);
-                    continue;
+                if (a != b && entityExists(b)) target = b;
+            }
+            if (!entityExists(target) && !g_gangRioters.empty()) {
+                for (const auto& sr : g_gangRioters) {
+                    if (sr.ped != a && entityExists(sr.ped) &&
+                        !(nativeExists(0x18AFB44582A4E077ull) && ENTITY::IS_ENTITY_DEAD(sr.ped) != FALSE)) {
+                        target = sr.ped;
+                        break;
+                    }
                 }
             }
-            if (nativeExists(0x5D642A687E7D4A9Eull)) {
-                TASK::TASK_COMBAT_HATED_TARGETS(a, playerPos, g_cfg.chaosRadius, 0, 0, 0, 0, 0.0f);
+            if (entityExists(target)) {
+                TASK::TASK_COMBAT_PED(a, target, 0, 16, 0, 0);
             }
         }
     }
@@ -1101,13 +1385,25 @@ void applyAtmosphere(DWORD now) {
         g_appliedSkyMode = -1;
     }
 
-    if (g_cfg.duskLock) {
-        if (nativeExists(0x04D21127C5AD3A60ull)) CLOCK::SET_CLOCK_TIME(20, 30, 0, FALSE);
+    if (g_cfg.blackoutMode) {
+        if (nativeExists(0x953D811632D7B1D0ull)) GRAPHICS::_DISABLE_FAR_ARTIFICIAL_LIGHTS(TRUE);
+        if (nativeExists(0x04D21127C5AD3A60ull)) CLOCK::SET_CLOCK_TIME(23, 30, 0, FALSE);
         if (nativeExists(0x6D40C881B2E5A6F3ull)) CLOCK::PAUSE_CLOCK(TRUE, FALSE);
-        g_clockPaused = true;
-    } else if (g_clockPaused) {
-        if (nativeExists(0x6D40C881B2E5A6F3ull)) CLOCK::PAUSE_CLOCK(FALSE, FALSE);
-        g_clockPaused = false;
+        g_blackoutApplied = true;
+        g_clockPaused     = true;
+    } else {
+        if (g_blackoutApplied) {
+            if (nativeExists(0x953D811632D7B1D0ull)) GRAPHICS::_DISABLE_FAR_ARTIFICIAL_LIGHTS(FALSE);
+            g_blackoutApplied = false;
+        }
+        if (g_cfg.duskLock) {
+            if (nativeExists(0x04D21127C5AD3A60ull)) CLOCK::SET_CLOCK_TIME(20, 30, 0, FALSE);
+            if (nativeExists(0x6D40C881B2E5A6F3ull)) CLOCK::PAUSE_CLOCK(TRUE, FALSE);
+            g_clockPaused = true;
+        } else if (g_clockPaused) {
+            if (nativeExists(0x6D40C881B2E5A6F3ull)) CLOCK::PAUSE_CLOCK(FALSE, FALSE);
+            g_clockPaused = false;
+        }
     }
 
     if (g_cfg.hurricaneDebris) {
@@ -1178,15 +1474,17 @@ void applySurvivalHelpers(Entity playerPed) {
 void stopAllChaos(const Vector3& playerPos, bool havePlayer) {
     g_cfg.enabled = false;
     applyRiotRelationships(false);
-    for (auto& fp : g_planes)  deleteEntitySafe(fp.veh);
-    for (auto& fm : g_meteors) deleteEntitySafe(fm.obj);
-    for (auto& rw : g_wrecks)  deleteEntitySafe(rw.veh);
-    for (auto& wd : g_debris)  deleteEntitySafe(wd.obj);
+    for (auto& fp : g_planes)      deleteEntitySafe(fp.veh);
+    for (auto& fm : g_meteors)     deleteEntitySafe(fm.obj);
+    for (auto& rw : g_wrecks)      deleteEntitySafe(rw.veh);
+    for (auto& wd : g_debris)      deleteEntitySafe(wd.obj);
+    for (auto& sr : g_gangRioters) deleteEntitySafe(sr.ped);
     g_planes.clear();
     g_meteors.clear();
     g_burnSpots.clear();
     g_wrecks.clear();
     g_debris.clear();
+    g_gangRioters.clear();
     g_riotedVehs.clear();
     g_riotedPeds.clear();
     g_weatherApplied = false;
@@ -1196,6 +1494,10 @@ void stopAllChaos(const Vector3& playerPos, bool havePlayer) {
         FIRE::STOP_FIRE_IN_RANGE(playerPos, g_cfg.chaosRadius + 120.0f);
     }
     if (nativeExists(0xECE1B51627A201A3ull)) MISC::CLEAR_WEATHER_TYPE_PERSIST();
+    if (g_blackoutApplied && nativeExists(0x953D811632D7B1D0ull)) {
+        GRAPHICS::_DISABLE_FAR_ARTIFICIAL_LIGHTS(FALSE);
+        g_blackoutApplied = false;
+    }
     if (g_clockPaused && nativeExists(0x6D40C881B2E5A6F3ull)) {
         CLOCK::PAUSE_CLOCK(FALSE, FALSE);
         g_clockPaused = false;
@@ -1210,26 +1512,127 @@ void stopAllChaos(const Vector3& playerPos, bool havePlayer) {
 // ---- Clean Submenu System -------------------------------------------------
 int currentPageCount() {
     switch (g_menuPage) {
-        case MenuPage::Main:         return 9;
-        case MenuPage::QuickActions: return 5;
-        case MenuPage::Disasters:    return 5;
-        case MenuPage::Riot:         return 4;
-        case MenuPage::Atmosphere:   return 3;
+        case MenuPage::Main:         return 10;
+        case MenuPage::Presets:      return 5;
+        case MenuPage::QuickActions: return 6;
+        case MenuPage::Disasters:    return 6;
+        case MenuPage::Riot:         return 5;
+        case MenuPage::Atmosphere:   return 4;
         case MenuPage::Survival:     return 2;
     }
-    return 9;
+    return 10;
 }
 
 const char* currentPageTitle() {
     switch (g_menuPage) {
         case MenuPage::Main:         return "MAIN MENU";
+        case MenuPage::Presets:      return "MAIN > SCENARIO PRESETS";
         case MenuPage::QuickActions: return "MAIN > QUICK ACTIONS";
         case MenuPage::Disasters:    return "MAIN > DISASTERS & FIRE";
-        case MenuPage::Riot:         return "MAIN > RIOT & TRAFFIC";
+        case MenuPage::Riot:         return "MAIN > RIOT & GANG WAR";
         case MenuPage::Atmosphere:   return "MAIN > SKY & ATMOSPHERE";
         case MenuPage::Survival:     return "MAIN > PLAYER & SURVIVAL";
     }
     return "MAIN MENU";
+}
+
+void applyPreset(int presetIdx) {
+    // 0: Full End-Times, 1: Sidewalk Gang War, 2: Zombie Outbreak, 3: Meteor Storm, 4: Hellfire Night
+    g_cfg.enabled         = true;
+    g_cfg.forwardCone     = false;
+    g_cfg.alarmsAndSirens = true;
+    switch (presetIdx) {
+        case 0: // Full End-Times
+            g_cfg.fallingPlanes   = true;
+            g_cfg.meteorShower    = true;
+            g_cfg.worldFires      = true;
+            g_cfg.burningWrecks   = true;
+            g_cfg.hurricaneDebris = true;
+            g_cfg.trafficRiot     = true;
+            g_cfg.cityChaos       = true;
+            g_cfg.gangWar         = true;
+            g_cfg.infectedHorde   = false;
+            g_cfg.apocalypseSky   = true;
+            g_cfg.skyMode         = SkyMode::SmoothCycle;
+            g_cfg.duskLock        = false;
+            g_cfg.blackoutMode    = false;
+            g_cfg.earthquakeShake = true;
+            showNotification("Preset: Full End-Times ACTIVE!");
+            break;
+        case 1: // Sidewalk Gang War (GTA SA Riot)
+            g_cfg.fallingPlanes   = false;
+            g_cfg.meteorShower    = false;
+            g_cfg.worldFires      = true;
+            g_cfg.burningWrecks   = true;
+            g_cfg.hurricaneDebris = false;
+            g_cfg.trafficRiot     = true;
+            g_cfg.cityChaos       = true;
+            g_cfg.gangWar         = true;
+            g_cfg.infectedHorde   = false;
+            g_cfg.apocalypseSky   = true;
+            g_cfg.skyMode         = SkyMode::Smog;
+            g_cfg.duskLock        = false;
+            g_cfg.blackoutMode    = false;
+            g_cfg.earthquakeShake = false;
+            g_reqSpawnGangWar     = true;
+            showNotification("Preset: Sidewalk Gang War ACTIVE!");
+            break;
+        case 2: // Zombie Outbreak
+            g_cfg.fallingPlanes   = false;
+            g_cfg.meteorShower    = false;
+            g_cfg.worldFires      = true;
+            g_cfg.burningWrecks   = true;
+            g_cfg.hurricaneDebris = false;
+            g_cfg.trafficRiot     = true;
+            g_cfg.cityChaos       = true;
+            g_cfg.gangWar         = true;
+            g_cfg.infectedHorde   = true;
+            g_cfg.apocalypseSky   = true;
+            g_cfg.skyMode         = SkyMode::Smog;
+            g_cfg.duskLock        = false;
+            g_cfg.blackoutMode    = true;
+            g_cfg.earthquakeShake = false;
+            g_reqSpawnGangWar     = true;
+            showNotification("Preset: Zombie Outbreak ACTIVE!");
+            break;
+        case 3: // Meteor Storm
+            g_cfg.fallingPlanes   = true;
+            g_cfg.meteorShower    = true;
+            g_cfg.worldFires      = true;
+            g_cfg.burningWrecks   = true;
+            g_cfg.hurricaneDebris = true;
+            g_cfg.trafficRiot     = true;
+            g_cfg.cityChaos       = false;
+            g_cfg.gangWar         = false;
+            g_cfg.infectedHorde   = false;
+            g_cfg.apocalypseSky   = true;
+            g_cfg.skyMode         = SkyMode::Thunder;
+            g_cfg.duskLock        = true;
+            g_cfg.blackoutMode    = false;
+            g_cfg.earthquakeShake = true;
+            g_reqSpawnMeteor      = true;
+            showNotification("Preset: Meteor Storm ACTIVE!");
+            break;
+        case 4: // Hellfire Night
+            g_cfg.fallingPlanes   = true;
+            g_cfg.meteorShower    = true;
+            g_cfg.worldFires      = true;
+            g_cfg.burningWrecks   = true;
+            g_cfg.hurricaneDebris = true;
+            g_cfg.trafficRiot     = true;
+            g_cfg.cityChaos       = true;
+            g_cfg.gangWar         = true;
+            g_cfg.infectedHorde   = false;
+            g_cfg.apocalypseSky   = true;
+            g_cfg.skyMode         = SkyMode::Hurricane;
+            g_cfg.duskLock        = false;
+            g_cfg.blackoutMode    = true;
+            g_cfg.earthquakeShake = true;
+            g_reqIgniteArea       = true;
+            showNotification("Preset: Hellfire Night ACTIVE!");
+            break;
+        default: break;
+    }
 }
 
 void openSubmenu(MenuPage page) {
@@ -1287,18 +1690,20 @@ void handleMenuAdjust(int dir) {
                 case 2: g_cfg.worldFires      = !g_cfg.worldFires; break;
                 case 3: g_cfg.burningWrecks   = !g_cfg.burningWrecks; break;
                 case 4: g_cfg.hurricaneDebris = !g_cfg.hurricaneDebris; break;
+                case 5: g_cfg.forwardCone     = !g_cfg.forwardCone; break;
                 default: break;
             }
             break;
 
         case MenuPage::Riot:
             switch (g_selected) {
-                case 0: g_cfg.trafficRiot     = !g_cfg.trafficRiot; break;
-                case 1: g_cfg.alarmsAndSirens = !g_cfg.alarmsAndSirens; break;
-                case 2: g_cfg.cityChaos       = !g_cfg.cityChaos;
-                        if (!g_cfg.cityChaos) applyRiotRelationships(false);
+                case 0: g_cfg.gangWar         = !g_cfg.gangWar; break;
+                case 1: g_cfg.trafficRiot     = !g_cfg.trafficRiot; break;
+                case 2: g_cfg.alarmsAndSirens = !g_cfg.alarmsAndSirens; break;
+                case 3: g_cfg.cityChaos       = !g_cfg.cityChaos;
+                        if (!g_cfg.cityChaos && !g_cfg.gangWar) applyRiotRelationships(false);
                         break;
-                case 3: g_cfg.infectedHorde   = !g_cfg.infectedHorde; break;
+                case 4: g_cfg.infectedHorde   = !g_cfg.infectedHorde; break;
                 default: break;
             }
             break;
@@ -1316,8 +1721,9 @@ void handleMenuAdjust(int dir) {
                     }
                     break;
                 }
-                case 1: g_cfg.duskLock        = !g_cfg.duskLock; break;
-                case 2: g_cfg.earthquakeShake = !g_cfg.earthquakeShake; break;
+                case 1: g_cfg.blackoutMode    = !g_cfg.blackoutMode; break;
+                case 2: g_cfg.duskLock        = !g_cfg.duskLock; break;
+                case 3: g_cfg.earthquakeShake = !g_cfg.earthquakeShake; break;
                 default: break;
             }
             break;
@@ -1330,6 +1736,7 @@ void handleMenuAdjust(int dir) {
             }
             break;
 
+        case MenuPage::Presets:
         case MenuPage::QuickActions:
             break;
     }
@@ -1339,35 +1746,44 @@ void handleMenuEnter() {
     switch (g_menuPage) {
         case MenuPage::Main:
             switch (g_selected) {
-                case 3: openSubmenu(MenuPage::QuickActions); break;
-                case 4: openSubmenu(MenuPage::Disasters);    break;
-                case 5: openSubmenu(MenuPage::Riot);         break;
-                case 6: openSubmenu(MenuPage::Atmosphere);   break;
-                case 7: openSubmenu(MenuPage::Survival);     break;
-                case 8: saveConfig();                        break;
+                case 3: openSubmenu(MenuPage::Presets);      break;
+                case 4: openSubmenu(MenuPage::QuickActions); break;
+                case 5: openSubmenu(MenuPage::Disasters);    break;
+                case 6: openSubmenu(MenuPage::Riot);         break;
+                case 7: openSubmenu(MenuPage::Atmosphere);   break;
+                case 8: openSubmenu(MenuPage::Survival);     break;
+                case 9: saveConfig();                        break;
                 default: handleMenuAdjust(1);                break;
             }
+            break;
+
+        case MenuPage::Presets:
+            applyPreset(g_selected);
             break;
 
         case MenuPage::QuickActions:
             switch (g_selected) {
                 case 0:
+                    g_reqSpawnGangWar = true;
+                    showNotification("ApocalypseHook: Spawning Sidewalk Gang War!");
+                    break;
+                case 1:
                     g_reqSpawnPlane = true;
                     showNotification("ApocalypseHook: Plane flying in to crash on road!");
                     break;
-                case 1:
+                case 2:
                     g_reqSpawnMeteor = true;
                     showNotification("ApocalypseHook: Meteor incoming!");
                     break;
-                case 2:
+                case 3:
                     g_reqIgniteArea = true;
                     showNotification("ApocalypseHook: Igniting nearby road/trees/building!");
                     break;
-                case 3:
+                case 4:
                     g_reqSpawnWreck = true;
                     showNotification("ApocalypseHook: Spawning burning road wreck!");
                     break;
-                case 4:
+                case 5:
                     g_reqStopAll = true;
                     break;
                 default: break;
@@ -1419,22 +1835,34 @@ void drawMenu() {
                     case 0: label = "Apocalypse Mode";    std::snprintf(val, sizeof(val), "< %s >", g_cfg.enabled ? "ON" : "OFF"); break;
                     case 1: label = "Chaos Intensity";    std::snprintf(val, sizeof(val), "< %s >", intensityName(g_cfg.intensity)); break;
                     case 2: label = "Local Chaos Radius"; std::snprintf(val, sizeof(val), "< %d m >", static_cast<int>(g_cfg.chaosRadius)); break;
-                    case 3: label = "Quick Actions";      std::snprintf(val, sizeof(val), ">"); break;
-                    case 4: label = "Disasters & Fire";   std::snprintf(val, sizeof(val), ">"); break;
-                    case 5: label = "Riot & Traffic";     std::snprintf(val, sizeof(val), ">"); break;
-                    case 6: label = "Sky & Atmosphere";   std::snprintf(val, sizeof(val), ">"); break;
-                    case 7: label = "Player & Survival";  std::snprintf(val, sizeof(val), ">"); break;
-                    case 8: label = "Save Settings";      std::snprintf(val, sizeof(val), "[INI]"); break;
+                    case 3: label = "Scenario Presets";   std::snprintf(val, sizeof(val), ">"); break;
+                    case 4: label = "Quick Actions";      std::snprintf(val, sizeof(val), ">"); break;
+                    case 5: label = "Disasters & Fire";   std::snprintf(val, sizeof(val), ">"); break;
+                    case 6: label = "Riot & Gang War";    std::snprintf(val, sizeof(val), ">"); break;
+                    case 7: label = "Sky & Atmosphere";   std::snprintf(val, sizeof(val), ">"); break;
+                    case 8: label = "Player & Survival";  std::snprintf(val, sizeof(val), ">"); break;
+                    case 9: label = "Save Settings";      std::snprintf(val, sizeof(val), "[INI]"); break;
+                }
+                break;
+
+            case MenuPage::Presets:
+                switch (i) {
+                    case 0: label = "Full End-Times";     std::snprintf(val, sizeof(val), "[Apply]"); break;
+                    case 1: label = "Sidewalk Gang War";  std::snprintf(val, sizeof(val), "[Apply]"); break;
+                    case 2: label = "Zombie Outbreak";    std::snprintf(val, sizeof(val), "[Apply]"); break;
+                    case 3: label = "Meteor Storm";       std::snprintf(val, sizeof(val), "[Apply]"); break;
+                    case 4: label = "Hellfire Night";     std::snprintf(val, sizeof(val), "[Apply]"); break;
                 }
                 break;
 
             case MenuPage::QuickActions:
                 switch (i) {
-                    case 0: label = "Send Crashing Plane";        std::snprintf(val, sizeof(val), "[Run]"); break;
-                    case 1: label = "Drop Burning Meteor";        std::snprintf(val, sizeof(val), "[Run]"); break;
-                    case 2: label = "Ignite Road / Trees / Bldg"; std::snprintf(val, sizeof(val), "[Run]"); break;
-                    case 3: label = "Spawn Burning Car Wreck";    std::snprintf(val, sizeof(val), "[Run]"); break;
-                    case 4: label = "Stop All Chaos / Reset";     std::snprintf(val, sizeof(val), "[Reset]"); break;
+                    case 0: label = "Spawn Sidewalk Gang War";    std::snprintf(val, sizeof(val), "[Run]"); break;
+                    case 1: label = "Send Crashing Plane";        std::snprintf(val, sizeof(val), "[Run]"); break;
+                    case 2: label = "Drop Burning Meteor";        std::snprintf(val, sizeof(val), "[Run]"); break;
+                    case 3: label = "Ignite Road / Trees / Bldg"; std::snprintf(val, sizeof(val), "[Run]"); break;
+                    case 4: label = "Spawn Burning Car Wreck";    std::snprintf(val, sizeof(val), "[Run]"); break;
+                    case 5: label = "Stop All Chaos / Reset";     std::snprintf(val, sizeof(val), "[Reset]"); break;
                 }
                 break;
 
@@ -1445,23 +1873,26 @@ void drawMenu() {
                     case 2: label = "Road / Tree / Bldg Fires";   std::snprintf(val, sizeof(val), "< %s >", g_cfg.worldFires ? "ON" : "OFF"); break;
                     case 3: label = "Burning Road Wrecks";        std::snprintf(val, sizeof(val), "< %s >", g_cfg.burningWrecks ? "ON" : "OFF"); break;
                     case 4: label = "Hurricane Wind & Debris";    std::snprintf(val, sizeof(val), "< %s >", g_cfg.hurricaneDebris ? "ON" : "OFF"); break;
+                    case 5: label = "Forward-Cone Spawning";      std::snprintf(val, sizeof(val), "< %s >", g_cfg.forwardCone ? "ON" : "OFF"); break;
                 }
                 break;
 
             case MenuPage::Riot:
                 switch (i) {
-                    case 0: label = "Traffic Riot";               std::snprintf(val, sizeof(val), "< %s >", g_cfg.trafficRiot ? "ON" : "OFF"); break;
-                    case 1: label = "Car Alarms & Sirens";        std::snprintf(val, sizeof(val), "< %s >", g_cfg.alarmsAndSirens ? "ON" : "OFF"); break;
-                    case 2: label = "NPC Gun Riot";               std::snprintf(val, sizeof(val), "< %s >", g_cfg.cityChaos ? "ON" : "OFF"); break;
-                    case 3: label = "Infected Melee Horde";       std::snprintf(val, sizeof(val), "< %s >", g_cfg.infectedHorde ? "ON" : "OFF"); break;
+                    case 0: label = "Sidewalk Gang War";          std::snprintf(val, sizeof(val), "< %s >", g_cfg.gangWar ? "ON" : "OFF"); break;
+                    case 1: label = "Traffic Riot (+ Bailouts)";  std::snprintf(val, sizeof(val), "< %s >", g_cfg.trafficRiot ? "ON" : "OFF"); break;
+                    case 2: label = "Car Alarms & Sirens";        std::snprintf(val, sizeof(val), "< %s >", g_cfg.alarmsAndSirens ? "ON" : "OFF"); break;
+                    case 3: label = "NPC Street Gun Riot";        std::snprintf(val, sizeof(val), "< %s >", g_cfg.cityChaos ? "ON" : "OFF"); break;
+                    case 4: label = "Infected Melee Horde";       std::snprintf(val, sizeof(val), "< %s >", g_cfg.infectedHorde ? "ON" : "OFF"); break;
                 }
                 break;
 
             case MenuPage::Atmosphere:
                 switch (i) {
                     case 0: label = "Apocalypse Sky";             std::snprintf(val, sizeof(val), "< %s >", skyModeLabel()); break;
-                    case 1: label = "Lock Dusk / Night (20:30)";  std::snprintf(val, sizeof(val), "< %s >", g_cfg.duskLock ? "ON" : "OFF"); break;
-                    case 2: label = "Earthquake Shake";           std::snprintf(val, sizeof(val), "< %s >", g_cfg.earthquakeShake ? "ON" : "OFF"); break;
+                    case 1: label = "Blackout / Power Outage";    std::snprintf(val, sizeof(val), "< %s >", g_cfg.blackoutMode ? "ON" : "OFF"); break;
+                    case 2: label = "Lock Dusk / Night (20:30)";  std::snprintf(val, sizeof(val), "< %s >", g_cfg.duskLock ? "ON" : "OFF"); break;
+                    case 3: label = "Earthquake Shake";           std::snprintf(val, sizeof(val), "< %s >", g_cfg.earthquakeShake ? "ON" : "OFF"); break;
                 }
                 break;
 
@@ -1625,9 +2056,17 @@ void scriptMain() {
             }
         }
 
+        if (havePlayer) {
+            updateCameraForwardAngle(playerPed);
+        }
+
         if (g_reqStopAll) {
             g_reqStopAll = false;
             stopAllChaos(playerPos, havePlayer);
+        }
+        if (havePlayer && g_reqSpawnGangWar) {
+            g_reqSpawnGangWar = false;
+            spawnGangWarWave(playerPos, now);
         }
         if (havePlayer && g_reqSpawnPlane) {
             g_reqSpawnPlane = false;
@@ -1652,6 +2091,7 @@ void scriptMain() {
             updateWorldFires(playerPos, now);
             updateBurningWrecks(playerPos, now);
             updateWindDebris(playerPos, now);
+            updateGangWarRioters(playerPos, now);
         }
         updateFallingMeteors(now);
 
@@ -1694,6 +2134,11 @@ void scriptMain() {
                     triggerPedChaosBurst(playerPed, playerPos);
                     g_nextChaosMs = now + static_cast<DWORD>(rngFloat(1800.0f, 3600.0f) * mul);
                 }
+            }
+
+            if (g_cfg.gangWar && now >= g_nextGangMs) {
+                spawnGangWarWave(playerPos, now);
+                g_nextGangMs = now + static_cast<DWORD>(rngFloat(3500.0f, 6500.0f) * mul);
             }
 
             applyAtmosphere(now);

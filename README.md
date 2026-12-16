@@ -6,15 +6,16 @@ Runs standalone or side-by-side with [TsunamiHook](https://github.com/naufalardh
 
 ## Features
 
-- **Falling Planes (Fly In → Crash Onto Road)**: Spawns airliners, private jets, prop planes, and helicopters overhead; they fly level toward a real nearby road, suffer a mid-air engine explosion & fire, and nosedive straight onto the street.
-- **Meteor / Comet Shower**: Launches burning meteorites and rubble diagonally out of the sky with mid-air flame trails, multi-stage impact explosions, and lightning flashes.
+- **Falling Planes & Crash-Site Fire Rings**: Spawns airliners, private jets, prop planes, and helicopters overhead; they fly level toward a real nearby road, suffer a mid-air engine explosion & fire, nosedive straight onto the street, and leave a blazing 3-point fire & smoke ring on impact.
+- **Meteor / Comet Shower**: Launches burning meteorites and rubble diagonally out of the sky with mid-air flame trails, multi-stage impact explosions, crash-site fire rings, and lightning flashes.
 - **Real Road, Tree & Building Fires**: Ignites road asphalt, nearby trees, storefronts, and building walls using Molotov fire blasts snapped to ground & raycasted onto surfaces, re-igniting periodically for continuous flames and smoke.
 - **Burning Road Wrecks & Wailing Alarms / Sirens**: Scatters flaming, smoking car & police cruiser wrecks along nearby roads with active car alarms and driverless sirens.
 - **Hurricane Wind & Tumbling Debris**: Maxes out wind speed and blows burning barrels, dumpsters, and rubble down the street.
-- **Traffic Riot & NPC Gun Riot**: Forces nearby NPC drivers into reckless high-speed riot driving (tire bursts, spin-outs, engine fires), disables civilian fleeing, assigns pedestrians to opposing hostile groups, arms them with varied GTA VI weapons, and tasks them to fight each other — plus an optional **Infected Melee Horde** mode.
-- **Apocalypse Sky & Dusk Lock**: Smoothly cycles `HURRICANE` / `THUNDER` / `SMOG` (or locks any single weather) with lightning flashes, earthquake camera shake, and optional 20:30 dusk/night lock.
-- **Local Chaos Radius (`40–160 m`)**: Keeps all disasters, wrecks, fires, and riots strictly around your current neighborhood with automatic cleanup when you leave to avoid lag.
-- **Clean Submenu Overlay**: Dedicated ViceHook UI fiber (zero blinking) organized into **Quick Actions**, **Disasters & Fire**, **Riot & Traffic**, **Sky & Atmosphere**, and **Player & Survival** (optional God Mode + Companion Protection for Lucia/Jason).
+- **Sidewalk Gang War, Traffic Riot & Street Brawls**: Actively spawns rival GTA VI gang squads (Cash City / Kingfishers vs. Guardia / M7 Mara / Polilla Negra) on sidewalks inside your Local Chaos Radius, forces reckless traffic + driver bailouts, and arms NPCs with a mix of guns and melee blades (knives, machetes, cleavers, bats, crowbars) so fighters shoot and stab each other (and hostile factions attack you too) — plus a **Real Infected Melee Horde** mode (strips ammo, unarmed sprinting melee).
+- **1-Click Scenario Presets**: `Full End-Times`, `Sidewalk Gang War`, `Zombie Outbreak`, `Meteor Storm`, and `Hellfire Night` right from the Main Menu.
+- **Apocalypse Sky, Blackout & Dusk Lock**: Smoothly cycles `HURRICANE` / `THUNDER` / `SMOG` (or locks any single weather) with lightning flashes, earthquake camera shake, optional 20:30 dusk lock, and **Blackout / Power Outage** mode (kills far artificial city lights + midnight lock).
+- **Local Chaos Radius (`40–160 m`)**: Keeps all disasters, wrecks, fires, and street fights spread evenly around your current neighborhood (with an optional **Forward-Cone Spawning** toggle) and auto-cleans when you leave to avoid lag.
+- **Clean Submenu Overlay**: Dedicated ViceHook UI fiber (zero blinking) organized into **Scenario Presets**, **Quick Actions**, **Disasters & Fire**, **Riot & Gang War**, **Sky & Atmosphere**, and **Player & Survival** (optional God Mode + Companion Protection for Lucia/Jason).
 
 ## Download & Installation (VODKA + ViceHook 0.9.1+)
 
